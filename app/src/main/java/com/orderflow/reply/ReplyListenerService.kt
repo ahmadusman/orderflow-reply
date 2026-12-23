@@ -66,6 +66,10 @@ class ReplyListenerService : NotificationListenerService() {
         if (sender.isNullOrBlank() || message.isNullOrBlank()) return
         if (isGroup) return // only answer 1:1 customer chats
 
+        // Remember this chat's reply handle so we can push status updates into it later,
+        // even if the cooldown below suppresses an immediate auto-reply.
+        ReplyCache.remember(sender!!, action, remoteInput)
+
         val key = sbn.key ?: sender!!
         val now = System.currentTimeMillis()
         if (now - (lastReplyAt[key] ?: 0L) < prefs.cooldownSec * 1000L) return

@@ -10,9 +10,18 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
-/** A tiny foreground service so Android keeps the app running in the background. */
+/**
+ * Foreground service that keeps the app alive AND polls the OrderFlow outbox for
+ * queued order-status messages, sending each one silently into the customer's chat
+ * via the cached reply handle (ReplyCache).
+ */
 class KeepAliveService : Service() {
+
+    private var poller: ScheduledExecutorService? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -23,7 +32,33 @@ class KeepAliveService : Service() {
         } else {
             startForeground(NOTIF_ID, n)
         }
+        startPolling()
         return START_STICKY
+    }
+
+    private fun startPolling() {
+        if (poller != null) return
+        poller = Executors.newSingleThreadScheduledExecutor().also {
+            it.scheduleWithFixedDelay({
+                try { pollOutbox() } catch (_: Throwable) {}
+            }, 15, POLL_SECONDS, TimeUnit.SECONDS)
+        }
+    }
+
+    private fun pollOutbox() {
+        val prefs = Prefs(this)
+        if (!prefs.enabled || prefs.webhookUrl.isBlank()) return
+        val messages = Webhook.fetchOutbox(prefs)
+        for (m in messages) {
+            val ok = ReplyCache.send(applicationContext, m.to, m.text)
+            Webhook.ackOutbox(prefs, m.id, if (ok) "sent" else "failed")
+        }
+    }
+
+    override fun onDestroy() {
+        poller?.shutdownNow()
+        poller = null
+        super.onDestroy()
     }
 
     private fun buildNotification(): Notification {
@@ -39,7 +74,7 @@ class KeepAliveService : Service() {
         )
         return Notification.Builder(this, CHANNEL)
             .setContentTitle("OrderFlow Reply is on")
-            .setContentText("Answering WhatsApp order queries")
+            .setContentText("Answering WhatsApp orders & sending status updates")
             .setSmallIcon(R.drawable.ic_stat)
             .setContentIntent(pi)
             .setOngoing(true)
@@ -49,6 +84,7 @@ class KeepAliveService : Service() {
     companion object {
         private const val CHANNEL = "orderflow_reply"
         private const val NOTIF_ID = 1001
+        private const val POLL_SECONDS = 25L
 
         fun start(ctx: Context) {
             val i = Intent(ctx, KeepAliveService::class.java)
