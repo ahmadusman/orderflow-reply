@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/app_name"
+            android:textSize="22sp"
+            android:textStyle="bold"
+            android:paddingBottom="4dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Auto-replies to WhatsApp order queries from this phone."
+            android:textSize="13sp"
+            android:paddingBottom="16dp" />
+
+        <TextView style="@style/Lbl" android:text="OrderFlow webhook URL" />
+        <EditText
+            android:id="@+id/url"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="https://your-app.base44.app/functions/whatsappAutoReply"
+            android:inputType="textUri"
+            android:textSize="14sp" />
+
+        <TextView style="@style/Lbl" android:text="API key" />
+        <EditText
+            android:id="@+id/key"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Set this in OrderFlow"
+            android:inputType="text" />
+
+        <TextView style="@style/Lbl" android:text="Vendor / restaurant id" />
+        <EditText
+            android:id="@+id/vendor"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="e.g. 6b25d4208bcb84910766efdd"
+            android:inputType="text" />
+
+        <TextView style="@style/Lbl" android:text="Reply cooldown (seconds per chat)" />
+        <EditText
+            android:id="@+id/cooldown"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="number"
+            android:text="20" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/enable"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Auto-reply enabled" />
+
+        <Button
+            android:id="@+id/saveBtn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Save &amp; start" />
+
+        <Button
+            android:id="@+id/testBtn"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Test webhook" />
+
+        <Button
+            android:id="@+id/accessBtn"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Grant notification access" />
+
+        <Button
+            android:id="@+id/batteryBtn"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Allow background (battery)" />
+
+        <TextView
+            android:id="@+id/status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:padding="12dp"
+            android:background="#11000000"
+            android:textSize="13sp"
+            android:text="" />
+
+    </LinearLayout>
+</ScrollView>
