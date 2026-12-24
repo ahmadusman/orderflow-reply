@@ -99,18 +99,29 @@ class ReplyListenerService : NotificationListenerService() {
      * order number is never mistaken for a phone. Returns digits only.
      */
     private fun extractPhone(text: String?): String? {
-        if (text.isNullOrBlank()) return null
-        return Regex("""[\d][\d\s\-]{7,}[\d]""")
-            .findAll(text)
-            .map { it.value.filter { c -> c.isDigit() } }
-            .filter { it.length >= 9 }
-            .maxByOrNull { it.length }
+        if (text == null) return null
+        var best = ""
+        val run = StringBuilder()
+        for (ch in text) {
+            when {
+                ch.isDigit() -> run.append(ch)
+                ch == '+' || ch == '-' -> { /* connector inside a number — keep the run open */ }
+                else -> {
+                    if (run.length > best.length) best = run.toString()
+                    run.setLength(0)
+                }
+            }
+        }
+        if (run.length > best.length) best = run.toString()
+        return if (best.length >= 9) best else null
     }
 
     /** A display name that is itself a phone number (unsaved contact) -> its digits. */
     private fun phoneShaped(s: String?): String? {
-        val d = s?.filter { it.isDigit() } ?: return null
-        return if (d.length >= 9) d else null
+        if (s == null) return null
+        val sb = StringBuilder()
+        for (ch in s) if (ch.isDigit()) sb.append(ch)
+        return if (sb.length >= 9) sb.toString() else null
     }
 
     /** Find the notification action that carries a free-form text RemoteInput. */
