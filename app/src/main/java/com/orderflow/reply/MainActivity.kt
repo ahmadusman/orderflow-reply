@@ -45,6 +45,7 @@ class MainActivity : AppCompatActivity() {
         cooldownField.setText(prefs.cooldownSec.toString())
         enableSwitch.isChecked = prefs.enabled
 
+        findViewById<Button>(R.id.ordersBtn).setOnClickListener { openOrders() }
         findViewById<Button>(R.id.saveBtn).setOnClickListener { save() }
         findViewById<Button>(R.id.accessBtn).setOnClickListener { openNotificationAccess() }
         findViewById<Button>(R.id.batteryBtn).setOnClickListener { requestIgnoreBattery() }
@@ -54,6 +55,14 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshStatus()
+    }
+
+    /** Persist just the connection fields, then open the order console. */
+    private fun openOrders() {
+        prefs.webhookUrl = urlField.text.toString()
+        prefs.apiKey = keyField.text.toString()
+        prefs.vendorId = vendorField.text.toString()
+        startActivity(Intent(this, OrdersActivity::class.java))
     }
 
     private fun save() {

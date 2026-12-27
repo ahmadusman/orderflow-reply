@@ -1,0 +1,384 @@
+package com.orderflow.reply
+
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.Executors
+
+/**
+ * Owner order console. Lists the vendor's active orders and drives each one
+ * through its lifecycle via OrdersApi.orderAction — which, on the backend,
+ * auto-queues the customer's WhatsApp update. Polls every 15s while open and
+ * sounds an alert when a new pending order arrives.
+ */
+class OrdersActivity : AppCompatActivity() {
+
+    private lateinit var prefs: Prefs
+    private val io = Executors.newSingleThreadExecutor()
+    private val ui = Handler(Looper.getMainLooper())
+
+    private lateinit var container: LinearLayout
+    private lateinit var statusText: TextView
+    private lateinit var refreshBtn: Button
+
+    private var seenIds = HashSet<String>()
+    private var firstLoad = true
+    private var busy = false
+
+    private val poll = object : Runnable {
+        override fun run() {
+            loadOrders(false)
+            ui.postDelayed(this, 15_000)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_orders)
+        prefs = Prefs(this)
+        container = findViewById(R.id.ordersContainer)
+        statusText = findViewById(R.id.ordersStatus)
+        refreshBtn = findViewById(R.id.refreshBtn)
+        refreshBtn.setOnClickListener { loadOrders(true) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        firstLoad = true
+        seenIds = HashSet()
+        ui.post(poll)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        ui.removeCallbacks(poll)
+    }
+
+    // ---- data ----
+
+    private fun loadOrders(manual: Boolean) {
+        if (prefs.webhookUrl.isBlank() || prefs.vendorId.isBlank()) {
+            statusText.text = "Set the webhook URL, API key and vendor id on the main screen first."
+            return
+        }
+        if (busy) return
+        busy = true
+        if (manual) statusText.text = "Refreshing…"
+        io.execute {
+            val (orders, err) = OrdersApi.fetchOrders(prefs)
+            ui.post {
+                busy = false
+                if (err != null) {
+                    statusText.text = "Couldn't load orders: $err"
+                } else {
+                    render(orders ?: emptyList())
+                }
+            }
+        }
+    }
+
+    private fun render(orders: List<OrdersApi.Order>) {
+        val ids = HashSet(orders.map { it.id })
+        val hasNew = !firstLoad && orders.any { it.status == "pending" && !seenIds.contains(it.id) }
+        if (hasNew) alertNewOrder()
+        seenIds = ids
+        firstLoad = false
+
+        statusText.text = if (orders.isEmpty()) "No active orders right now." else "${orders.size} active order(s)."
+        container.removeAllViews()
+        for (o in orders) container.addView(card(o))
+    }
+
+    private fun alertNewOrder() {
+        try {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            RingtoneManager.getRingtone(applicationContext, uri)?.play()
+        } catch (_: Throwable) { }
+        try {
+            @Suppress("DEPRECATION")
+            val v = getSystemService(VIBRATOR_SERVICE) as? android.os.Vibrator
+            @Suppress("DEPRECATION")
+            v?.vibrate(400)
+        } catch (_: Throwable) { }
+    }
+
+    // ---- views ----
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun card(o: OrdersApi.Order): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setBackgroundColor(0x0F000000)
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            lp.bottomMargin = dp(12)
+            layoutParams = lp
+        }
+
+        val header = TextView(this).apply {
+            text = "#${o.number}   ${statusLabel(o.status)}"
+            setTypeface(typeface, Typeface.BOLD)
+            textSize = 16f
+        }
+        card.addView(header)
+
+        val meta = StringBuilder()
+        meta.append(typeLabel(o))
+        if (o.tableNumber.isNotBlank()) meta.append(" · Table ${o.tableNumber}")
+        val t = timeLabel(o.createdDate)
+        if (t.isNotBlank()) meta.append(" · $t")
+        card.addView(sub(meta.toString()))
+
+        val who = StringBuilder()
+        if (o.customerName.isNotBlank()) who.append(o.customerName)
+        if (o.customerPhone.isNotBlank()) {
+            if (who.isNotEmpty()) who.append(" · ")
+            who.append(o.customerPhone)
+        }
+        if (who.isNotEmpty()) card.addView(sub(who.toString()))
+
+        if (o.customerAddress.isNotBlank()) card.addView(sub("📍 ${o.customerAddress}"))
+
+        for (li in o.items) {
+            val qty = if (li.qty == li.qty.toLong().toDouble()) li.qty.toLong().toString() else li.qty.toString()
+            val line = StringBuilder("• $qty × ${li.name}")
+            if (li.variation.isNotBlank()) line.append(" (${li.variation})")
+            if (li.customizations.isNotEmpty()) line.append(" — ${li.customizations.joinToString(", ")}")
+            card.addView(itemLine(line.toString()))
+        }
+
+        if (o.notes.isNotBlank()) card.addView(sub("📝 ${o.notes}"))
+
+        val pay = if (o.paymentStatus == "paid") "Paid" else "UNPAID"
+        val payMethod = if (o.paymentMethod.isNotBlank()) " (${o.paymentMethod})" else ""
+        val totals = TextView(this).apply {
+            text = "Total ${money(o.total)}   •   $pay$payMethod"
+            setTypeface(typeface, Typeface.BOLD)
+            textSize = 15f
+            setPadding(0, dp(6), 0, dp(2))
+        }
+        card.addView(totals)
+
+        card.addView(actionRow(o))
+        card.addView(contactRow(o))
+        return card
+    }
+
+    private fun sub(s: String): TextView = TextView(this).apply {
+        text = s
+        textSize = 13f
+        setPadding(0, dp(1), 0, dp(1))
+    }
+
+    private fun itemLine(s: String): TextView = TextView(this).apply {
+        text = s
+        textSize = 13f
+        setPadding(dp(4), dp(1), 0, dp(1))
+    }
+
+    private fun actionRow(o: OrdersApi.Order): View {
+        val row = flowRow()
+        when (o.status) {
+            "pending" -> {
+                row.addView(actionBtn("Accept") { promptAccept(o) })
+                row.addView(actionBtn("Reject") { promptReason(o, "reject") })
+            }
+            "confirmed" -> {
+                row.addView(actionBtn("Start preparing") { act(o, "preparing", null, null) })
+                row.addView(actionBtn("Cancel") { promptReason(o, "cancel") })
+            }
+            "preparing" -> {
+                row.addView(actionBtn("Mark ready") { act(o, "ready", null, null) })
+                row.addView(actionBtn("Cancel") { promptReason(o, "cancel") })
+            }
+            "ready" -> {
+                if (o.type == "delivery") {
+                    row.addView(actionBtn("Out for delivery") { act(o, "out_for_delivery", null, null) })
+                } else {
+                    row.addView(actionBtn("Mark delivered") { act(o, "deliver", null, null) })
+                }
+                row.addView(actionBtn("Cancel") { promptReason(o, "cancel") })
+            }
+            "out_for_delivery" -> {
+                row.addView(actionBtn("Mark delivered") { act(o, "deliver", null, null) })
+                row.addView(actionBtn("Cancel") { promptReason(o, "cancel") })
+            }
+        }
+        return row
+    }
+
+    private fun contactRow(o: OrdersApi.Order): View {
+        val row = flowRow()
+        if (o.customerPhone.isNotBlank()) {
+            row.addView(actionBtn("Call") { dial(o.customerPhone) })
+            row.addView(actionBtn("WhatsApp") { openWhatsApp(o.customerPhone) })
+        }
+        return row
+    }
+
+    private fun flowRow(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        setPadding(0, dp(6), 0, 0)
+    }
+
+    private fun actionBtn(label: String, onClick: () -> Unit): Button {
+        return Button(this).apply {
+            text = label
+            isAllCaps = false
+            textSize = 13f
+            minHeight = dp(40)
+            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            lp.marginEnd = dp(6)
+            layoutParams = lp
+            setOnClickListener { if (!busy) onClick() }
+        }
+    }
+
+    // ---- actions ----
+
+    private fun promptAccept(o: OrdersApi.Order) {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            hint = "Minutes (optional)"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Accept #${o.number}")
+            .setMessage("Ready in how many minutes? Leave blank to skip. The customer is told on WhatsApp.")
+            .setView(input)
+            .setPositiveButton("Accept") { _, _ ->
+                val mins = input.text.toString().trim().toIntOrNull()
+                act(o, "accept", null, mins)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun promptReason(o: OrdersApi.Order, action: String) {
+        val presets = arrayOf("Out of stock", "Kitchen closed", "Too busy", "Address problem", "Other…")
+        AlertDialog.Builder(this)
+            .setTitle(if (action == "reject") "Reject #${o.number}" else "Cancel #${o.number}")
+            .setItems(presets) { _, which ->
+                if (which == presets.size - 1) {
+                    val input = EditText(this).apply { hint = "Reason (sent to customer)" }
+                    AlertDialog.Builder(this)
+                        .setTitle("Reason")
+                        .setView(input)
+                        .setPositiveButton("Send") { _, _ ->
+                            act(o, action, input.text.toString().trim().ifBlank { null }, null)
+                        }
+                        .setNegativeButton("Back", null)
+                        .show()
+                } else {
+                    act(o, action, presets[which], null)
+                }
+            }
+            .setNegativeButton("Back", null)
+            .show()
+    }
+
+    private fun act(o: OrdersApi.Order, action: String, reason: String?, prep: Int?) {
+        if (busy) return
+        busy = true
+        statusText.text = "Updating #${o.number}…"
+        io.execute {
+            val (ok, msg) = OrdersApi.orderAction(prefs, o.id, action, reason, prep)
+            ui.post {
+                busy = false
+                if (ok) {
+                    Toast.makeText(this, "#${o.number} updated", Toast.LENGTH_SHORT).show()
+                    loadOrders(true)
+                } else {
+                    Toast.makeText(this, "Failed: ${msg ?: "unknown"}", Toast.LENGTH_LONG).show()
+                    statusText.text = "Update failed: ${msg ?: "unknown"}"
+                }
+            }
+        }
+    }
+
+    private fun dial(phone: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + phone.trim())))
+        } catch (_: Throwable) {
+            Toast.makeText(this, "Can't open dialer", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openWhatsApp(phone: String) {
+        val digits = phone.filter { it.isDigit() }
+        if (digits.isBlank()) {
+            Toast.makeText(this, "No phone number", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digits")))
+        } catch (_: Throwable) {
+            Toast.makeText(this, "WhatsApp not available", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // ---- labels ----
+
+    private fun money(v: Double): String = String.format(Locale.US, "%.2f", v)
+
+    private fun statusLabel(s: String): String = when (s) {
+        "pending" -> "NEW"
+        "confirmed" -> "Accepted"
+        "preparing" -> "Preparing"
+        "ready" -> "Ready"
+        "out_for_delivery" -> "Out for delivery"
+        else -> s
+    }
+
+    private fun typeLabel(o: OrdersApi.Order): String {
+        val t = if (o.tableNumber.isNotBlank() || o.type == "dine_in") "Dine-in"
+        else when (o.type) {
+            "delivery" -> "Delivery"
+            "pickup" -> "Pickup"
+            "counter" -> "Counter"
+            "kiosk" -> "Kiosk"
+            else -> o.type.ifBlank { "Order" }
+        }
+        return t
+    }
+
+    private fun timeLabel(iso: String): String {
+        if (iso.isBlank()) return ""
+        return try {
+            val clean = iso.substringBefore(".").removeSuffix("Z")
+            val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
+            fmt.timeZone = TimeZone.getTimeZone("UTC")
+            val t = fmt.parse(clean)?.time ?: return ""
+            val mins = ((System.currentTimeMillis() - t) / 60000L).toInt()
+            when {
+                mins < 1 -> "just now"
+                mins < 60 -> "${mins}m ago"
+                else -> "${mins / 60}h ${mins % 60}m ago"
+            }
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+}

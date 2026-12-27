@@ -1,0 +1,143 @@
+package com.orderflow.reply
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Owner order-console calls to the OrderFlow backend (whatsappAutoReply) —
+ * the SAME URL + x-api-key the auto-reply bridge already uses.
+ *   { vendor, action:"orders_fetch" }                                  -> { ok, orders:[...] }
+ *   { vendor, action:"order_action", order_id, status_action,
+ *     reason?, prep_minutes? }                                         -> { ok, from, to }
+ */
+object OrdersApi {
+
+    data class Line(
+        val name: String,
+        val qty: Double,
+        val variation: String,
+        val customizations: List<String>
+    )
+
+    data class Order(
+        val id: String,
+        val number: String,
+        val status: String,
+        val type: String,
+        val paymentStatus: String,
+        val paymentMethod: String,
+        val total: Double,
+        val customerName: String,
+        val customerPhone: String,
+        val customerAddress: String,
+        val tableNumber: String,
+        val notes: String,
+        val createdDate: String,
+        val items: List<Line>
+    )
+
+    /** (orders, null) on success; (null, errorText) on failure. */
+    fun fetchOrders(prefs: Prefs): Pair<List<Order>?, String?> {
+        if (prefs.webhookUrl.isBlank()) return null to "Set the connection in the main screen first"
+        val body = JSONObject().put("vendor", prefs.vendorId).put("action", "orders_fetch")
+        return try {
+            val (code, text) = post(prefs, body)
+            if (code !in 200..299) return null to "HTTP $code: ${text.take(160)}"
+            val arr = JSONObject(text).optJSONArray("orders") ?: JSONArray()
+            val list = ArrayList<Order>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val itemsArr = o.optJSONArray("items") ?: JSONArray()
+                val lines = ArrayList<Line>(itemsArr.length())
+                for (j in 0 until itemsArr.length()) {
+                    val li = itemsArr.optJSONObject(j) ?: continue
+                    val cz = li.optJSONArray("customizations") ?: JSONArray()
+                    val czList = ArrayList<String>(cz.length())
+                    for (k in 0 until cz.length()) {
+                        val v = cz.optString(k, "")
+                        if (v.isNotBlank()) czList.add(v)
+                    }
+                    lines.add(
+                        Line(
+                            li.optString("name", "Item"),
+                            li.optDouble("quantity", 1.0),
+                            li.optString("variation", ""),
+                            czList
+                        )
+                    )
+                }
+                list.add(
+                    Order(
+                        o.optString("id", ""),
+                        o.optString("order_number", ""),
+                        o.optString("status", ""),
+                        o.optString("order_type", ""),
+                        o.optString("payment_status", ""),
+                        o.optString("payment_method", ""),
+                        o.optDouble("total_amount", 0.0),
+                        o.optString("customer_name", ""),
+                        o.optString("customer_phone", ""),
+                        o.optString("customer_address", ""),
+                        o.optString("table_number", ""),
+                        o.optString("notes", ""),
+                        o.optString("created_date", ""),
+                        lines
+                    )
+                )
+            }
+            list to null
+        } catch (e: Throwable) {
+            null to (e.message ?: "Network error")
+        }
+    }
+
+    /** (true, null) on success; (false, errorText) on failure. */
+    fun orderAction(
+        prefs: Prefs,
+        orderId: String,
+        action: String,
+        reason: String?,
+        prepMinutes: Int?
+    ): Pair<Boolean, String?> {
+        if (prefs.webhookUrl.isBlank()) return false to "No connection set"
+        val body = JSONObject()
+            .put("vendor", prefs.vendorId)
+            .put("action", "order_action")
+            .put("order_id", orderId)
+            .put("status_action", action)
+        if (!reason.isNullOrBlank()) body.put("reason", reason)
+        if (prepMinutes != null && prepMinutes > 0) body.put("prep_minutes", prepMinutes)
+        return try {
+            val (code, text) = post(prefs, body)
+            if (code !in 200..299) {
+                val msg = try { JSONObject(text).optString("error", "") } catch (_: Throwable) { "" }
+                false to (if (msg.isBlank()) "HTTP $code" else msg)
+            } else {
+                true to null
+            }
+        } catch (e: Throwable) {
+            false to (e.message ?: "Network error")
+        }
+    }
+
+    /** Returns (httpCode, responseBody). */
+    private fun post(prefs: Prefs, body: JSONObject): Pair<Int, String> {
+        val conn = (URL(prefs.webhookUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "application/json")
+            if (prefs.apiKey.isNotBlank()) setRequestProperty("x-api-key", prefs.apiKey)
+        }
+        conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val txt = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        conn.disconnect()
+        return code to txt
+    }
+}
