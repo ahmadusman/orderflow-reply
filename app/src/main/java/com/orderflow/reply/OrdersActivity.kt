@@ -19,6 +19,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -282,12 +283,52 @@ class OrdersActivity : AppCompatActivity() {
                 busy = false
                 if (ok) {
                     Toast.makeText(this, "${rider.name} assigned to #${o.number}", Toast.LENGTH_SHORT).show()
+                    sendRiderBrief(o, rider)
                     loadOrders(true)
                 } else {
                     Toast.makeText(this, "Failed: ${msg ?: "unknown"}", Toast.LENGTH_LONG).show()
                     statusText.text = "Assign failed: ${msg ?: "unknown"}"
                 }
             }
+        }
+    }
+
+    /**
+     * After a rider is assigned, open a WhatsApp chat to the rider pre-filled with the
+     * full delivery brief. The owner just taps send. This reliably reaches any rider
+     * number (the silent bridge can't start a new chat with a number it has never seen).
+     */
+    private fun sendRiderBrief(o: OrdersApi.Order, rider: OrdersApi.Rider) {
+        val digits = rider.phone.filter { it.isDigit() }
+        if (digits.isBlank()) {
+            Toast.makeText(this, "${rider.name} has no phone number — can't send brief", Toast.LENGTH_LONG).show()
+            return
+        }
+        val sb = StringBuilder()
+        sb.append("🛵 New delivery — Order #").append(o.number).append("\n")
+        if (o.customerName.isNotBlank()) sb.append("Customer: ").append(o.customerName).append("\n")
+        if (o.customerPhone.isNotBlank()) sb.append("Phone: ").append(o.customerPhone).append("\n")
+        if (o.customerAddress.isNotBlank()) {
+            sb.append("Address: ").append(o.customerAddress).append("\n")
+            val q = URLEncoder.encode(o.customerAddress, "UTF-8").replace("+", "%20")
+            sb.append("Location: https://www.google.com/maps/search/?api=1&query=").append(q).append("\n")
+        }
+        val itemNames = o.items.joinToString(", ") { li ->
+            val n = li.qty
+            val qtyStr = if (n == Math.rint(n)) n.toInt().toString() else n.toString()
+            val prefix = if (n != 1.0) "$qtyStr\u00d7 " else ""
+            prefix + li.name + (if (li.variation.isNotBlank()) " (${li.variation})" else "")
+        }
+        if (itemNames.isNotBlank()) sb.append("Items: ").append(itemNames).append("\n")
+        val amount = "Rs " + money(o.total)
+        if (o.paymentStatus == "paid") sb.append("Total: ").append(amount).append(" (PAID)")
+        else sb.append("Collect on delivery: ").append(amount)
+        try {
+            val url = "https://wa.me/$digits?text=" +
+                URLEncoder.encode(sb.toString(), "UTF-8").replace("+", "%20")
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: Throwable) {
+            Toast.makeText(this, "WhatsApp not available", Toast.LENGTH_SHORT).show()
         }
     }
 

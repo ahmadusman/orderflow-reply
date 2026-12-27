@@ -41,7 +41,7 @@ class KeepAliveService : Service() {
         poller = Executors.newSingleThreadScheduledExecutor().also {
             it.scheduleWithFixedDelay({
                 try { pollOutbox() } catch (_: Throwable) {}
-            }, 15, POLL_SECONDS, TimeUnit.SECONDS)
+            }, 5, POLL_SECONDS, TimeUnit.SECONDS)
         }
     }
 
@@ -84,7 +84,7 @@ class KeepAliveService : Service() {
     companion object {
         private const val CHANNEL = "orderflow_reply"
         private const val NOTIF_ID = 1001
-        private const val POLL_SECONDS = 25L
+        private const val POLL_SECONDS = 8L
 
         fun start(ctx: Context) {
             val i = Intent(ctx, KeepAliveService::class.java)
