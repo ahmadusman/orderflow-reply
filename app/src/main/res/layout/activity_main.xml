@@ -32,6 +32,14 @@
             android:layout_marginBottom="8dp"
             android:text="Open Orders" />
 
+        <Button
+            android:id="@+id/historyBtn"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="Order History" />
+
         <TextView style="@style/Lbl" android:text="OrderFlow webhook URL" />
         <EditText
             android:id="@+id/url"

@@ -34,6 +34,12 @@
             android:exported="false"
             android:label="Orders" />
 
+        <!-- Order history (by date) -->
+        <activity
+            android:name=".OrderHistoryActivity"
+            android:exported="false"
+            android:label="Order History" />
+
         <!-- Reads incoming WhatsApp message notifications and replies to them -->
         <service
             android:name=".ReplyListenerService"

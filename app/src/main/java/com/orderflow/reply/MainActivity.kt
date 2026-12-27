@@ -46,6 +46,7 @@ class MainActivity : AppCompatActivity() {
         enableSwitch.isChecked = prefs.enabled
 
         findViewById<Button>(R.id.ordersBtn).setOnClickListener { openOrders() }
+        findViewById<Button>(R.id.historyBtn).setOnClickListener { openHistory() }
         findViewById<Button>(R.id.saveBtn).setOnClickListener { save() }
         findViewById<Button>(R.id.accessBtn).setOnClickListener { openNotificationAccess() }
         findViewById<Button>(R.id.batteryBtn).setOnClickListener { requestIgnoreBattery() }
@@ -59,10 +60,20 @@ class MainActivity : AppCompatActivity() {
 
     /** Persist just the connection fields, then open the order console. */
     private fun openOrders() {
+        saveConnection()
+        startActivity(Intent(this, OrdersActivity::class.java))
+    }
+
+    /** Persist the connection fields, then open order history. */
+    private fun openHistory() {
+        saveConnection()
+        startActivity(Intent(this, OrderHistoryActivity::class.java))
+    }
+
+    private fun saveConnection() {
         prefs.webhookUrl = urlField.text.toString()
         prefs.apiKey = keyField.text.toString()
         prefs.vendorId = vendorField.text.toString()
-        startActivity(Intent(this, OrdersActivity::class.java))
     }
 
     private fun save() {
