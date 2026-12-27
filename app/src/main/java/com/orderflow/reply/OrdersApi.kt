@@ -111,6 +111,62 @@ object OrdersApi {
         return list
     }
 
+    data class Rider(
+        val id: String,
+        val name: String,
+        val phone: String,
+        val vehicle: String,
+        val status: String
+    )
+
+    /** The vendor's active delivery riders. (riders, null) or (null, error). */
+    fun fetchRiders(prefs: Prefs): Pair<List<Rider>?, String?> {
+        if (prefs.webhookUrl.isBlank()) return null to "No connection set"
+        val body = JSONObject().put("vendor", prefs.vendorId).put("action", "riders_list")
+        return try {
+            val (code, text) = post(prefs, body)
+            if (code !in 200..299) return null to "HTTP $code: ${text.take(160)}"
+            val arr = JSONObject(text).optJSONArray("riders") ?: JSONArray()
+            val list = ArrayList<Rider>(arr.length())
+            for (i in 0 until arr.length()) {
+                val r = arr.optJSONObject(i) ?: continue
+                list.add(
+                    Rider(
+                        r.optString("id", ""),
+                        r.optString("name", "Rider"),
+                        r.optString("phone", ""),
+                        r.optString("vehicle_type", ""),
+                        r.optString("current_status", "available")
+                    )
+                )
+            }
+            list to null
+        } catch (e: Throwable) {
+            null to (e.message ?: "Network error")
+        }
+    }
+
+    /** Dispatch a rider to a delivery order. (true, null) or (false, error). */
+    fun assignRider(prefs: Prefs, orderId: String, riderId: String): Pair<Boolean, String?> {
+        if (prefs.webhookUrl.isBlank()) return false to "No connection set"
+        val body = JSONObject()
+            .put("vendor", prefs.vendorId)
+            .put("action", "assign_rider")
+            .put("order_id", orderId)
+            .put("rider_id", riderId)
+        return try {
+            val (code, text) = post(prefs, body)
+            if (code !in 200..299) {
+                val msg = try { JSONObject(text).optString("error", "") } catch (_: Throwable) { "" }
+                false to (if (msg.isBlank()) "HTTP $code" else msg)
+            } else {
+                true to null
+            }
+        } catch (e: Throwable) {
+            false to (e.message ?: "Network error")
+        }
+    }
+
     /** (true, null) on success; (false, errorText) on failure. */
     fun orderAction(
         prefs: Prefs,

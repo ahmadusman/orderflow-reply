@@ -183,6 +183,7 @@ class OrdersActivity : AppCompatActivity() {
         card.addView(totals)
 
         card.addView(actionRow(o))
+        riderRow(o)?.let { card.addView(it) }
         card.addView(contactRow(o))
         return card
     }
@@ -228,6 +229,66 @@ class OrdersActivity : AppCompatActivity() {
             }
         }
         return row
+    }
+
+    // Delivery orders get an Assign/Reassign rider button at dispatchable stages.
+    private fun riderRow(o: OrdersApi.Order): View? {
+        if (o.type != "delivery") return null
+        if (o.status !in listOf("confirmed", "preparing", "ready", "out_for_delivery")) return null
+        val row = flowRow()
+        val label = if (o.status == "out_for_delivery") "Reassign rider" else "Assign rider"
+        row.addView(actionBtn(label) { promptAssignRider(o) })
+        return row
+    }
+
+    private fun promptAssignRider(o: OrdersApi.Order) {
+        if (busy) return
+        busy = true
+        statusText.text = "Loading riders…"
+        io.execute {
+            val (riders, err) = OrdersApi.fetchRiders(prefs)
+            ui.post {
+                busy = false
+                statusText.text = ""
+                if (err != null) {
+                    Toast.makeText(this, "Couldn't load riders: $err", Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                val list = riders ?: emptyList()
+                if (list.isEmpty()) {
+                    Toast.makeText(this, "No active riders. Add one in your dashboard.", Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                val labels = list.map { r ->
+                    val s = if (r.status == "on_delivery") " — on delivery" else ""
+                    "${r.name}$s"
+                }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("Assign rider — #${o.number}")
+                    .setItems(labels) { _, which -> doAssign(o, list[which]) }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun doAssign(o: OrdersApi.Order, rider: OrdersApi.Rider) {
+        if (busy) return
+        busy = true
+        statusText.text = "Assigning ${rider.name}…"
+        io.execute {
+            val (ok, msg) = OrdersApi.assignRider(prefs, o.id, rider.id)
+            ui.post {
+                busy = false
+                if (ok) {
+                    Toast.makeText(this, "${rider.name} assigned to #${o.number}", Toast.LENGTH_SHORT).show()
+                    loadOrders(true)
+                } else {
+                    Toast.makeText(this, "Failed: ${msg ?: "unknown"}", Toast.LENGTH_LONG).show()
+                    statusText.text = "Assign failed: ${msg ?: "unknown"}"
+                }
+            }
+        }
     }
 
     private fun contactRow(o: OrdersApi.Order): View {
