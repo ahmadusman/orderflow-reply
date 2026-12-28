@@ -27,7 +27,7 @@ class Prefs(ctx: Context) {
 
     /** Minimum seconds between two auto-replies to the same chat (anti-loop). */
     var cooldownSec: Int
-        get() = sp.getInt("cooldown", 20)
+        get() = sp.getInt("cooldown", 3)
         set(v) = sp.edit().putInt("cooldown", v).apply()
 
     /** Also reply inside WhatsApp Business (com.whatsapp.w4b). */
