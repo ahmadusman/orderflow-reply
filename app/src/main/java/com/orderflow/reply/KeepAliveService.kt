@@ -65,7 +65,7 @@ class KeepAliveService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "OrderFlow Reply", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL, "Control Room", NotificationManager.IMPORTANCE_LOW)
             )
         }
         val pi = PendingIntent.getActivity(
@@ -73,7 +73,7 @@ class KeepAliveService : Service() {
             PendingIntent.FLAG_IMMUTABLE
         )
         return Notification.Builder(this, CHANNEL)
-            .setContentTitle("OrderFlow Reply is on")
+            .setContentTitle("Control Room is on")
             .setContentText("Answering WhatsApp orders & sending status updates")
             .setSmallIcon(R.drawable.ic_stat)
             .setContentIntent(pi)

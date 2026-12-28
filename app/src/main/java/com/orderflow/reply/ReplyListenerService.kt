@@ -19,7 +19,7 @@ class ReplyListenerService : NotificationListenerService() {
 
     private val io = Executors.newSingleThreadExecutor()
     // chat key -> last time we auto-replied (anti-loop / anti-spam)
-    private val lastReplyAt = HashMap<String, Long>()
+    private val lastReplySent = HashMap<String, String>()
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         try {
@@ -79,16 +79,22 @@ class ReplyListenerService : NotificationListenerService() {
         val phoneKey = extractPhone(message) ?: phoneShaped(sender)
         if (phoneKey != null) ReplyCache.remember(phoneKey, action, remoteInput)
 
+        // Always forward the inbound message to the backend and let IT decide
+        // whether to reply. The backend has its own per-sender throttle and
+        // handles command replies (TRACK / STOP) BEFORE that throttle, so a
+        // local time cooldown here wrongly dropped them: the customer taps
+        // TRACK/STOP seconds after the confirmation, inside any cooldown window.
+        // Keep only a tiny loop guard — never re-send a reply identical to the
+        // last one we sent into this same chat.
         val key = sbn.key ?: sender!!
-        val now = System.currentTimeMillis()
-        if (now - (lastReplyAt[key] ?: 0L) < prefs.cooldownSec * 1000L) return
-
         val fSender = sender!!
         val fMessage = message!!
         io.execute {
             val result = Webhook.fetchReply(prefs, fSender, fMessage)
-            val reply = result.reply ?: return@execute
-            lastReplyAt[key] = System.currentTimeMillis()
+            val reply = result.reply
+            if (reply.isNullOrBlank()) return@execute
+            if (reply == lastReplySent[key]) return@execute
+            lastReplySent[key] = reply
             sendReply(action, remoteInput, reply)
         }
     }
