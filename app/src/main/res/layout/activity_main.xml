@@ -55,7 +55,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:hint="Set this in OrderFlow"
-            android:inputType="text" />
+            android:inputType="textPassword" />
 
         <TextView style="@style/Lbl" android:text="Vendor / restaurant id" />
         <EditText
@@ -63,7 +63,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:hint="e.g. 6b25d4208bcb84910766efdd"
-            android:inputType="text" />
+            android:inputType="textPassword" />
 
         <TextView style="@style/Lbl" android:text="Reply cooldown (seconds per chat)" />
         <EditText
@@ -71,7 +71,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:inputType="number"
-            android:text="20" />
+            android:text="3" />
 
         <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/enable"
