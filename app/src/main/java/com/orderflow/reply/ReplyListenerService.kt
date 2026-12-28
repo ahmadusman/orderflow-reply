@@ -18,8 +18,9 @@ import java.util.concurrent.Executors
 class ReplyListenerService : NotificationListenerService() {
 
     private val io = Executors.newSingleThreadExecutor()
-    // chat key -> last time we auto-replied (anti-loop / anti-spam)
-    private val lastReplySent = HashMap<String, String>()
+    // chat key -> timestamp of the last inbound message we already forwarded, so
+    // WhatsApp's repeated re-posts of the same notification are forwarded once.
+    private val lastMsgTime = HashMap<String, Long>()
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         try {
@@ -48,6 +49,7 @@ class ReplyListenerService : NotificationListenerService() {
         var sender = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
         var message: String? = null
         var isGroup = false
+        var msgTime = 0L
 
         // WhatsApp uses MessagingStyle; the last message is the newest incoming one.
         try {
@@ -57,6 +59,7 @@ class ReplyListenerService : NotificationListenerService() {
                 if (style.isGroupConversation || !style.conversationTitle.isNullOrBlank()) isGroup = true
                 style.messages.lastOrNull()?.let { m ->
                     message = m.text?.toString()
+                    msgTime = m.timestamp
                     m.person?.name?.toString()?.let { if (it.isNotBlank()) sender = it }
                 }
             }
@@ -79,22 +82,25 @@ class ReplyListenerService : NotificationListenerService() {
         val phoneKey = extractPhone(message) ?: phoneShaped(sender)
         if (phoneKey != null) ReplyCache.remember(phoneKey, action, remoteInput)
 
-        // Always forward the inbound message to the backend and let IT decide
-        // whether to reply. The backend has its own per-sender throttle and
-        // handles command replies (TRACK / STOP) BEFORE that throttle, so a
-        // local time cooldown here wrongly dropped them: the customer taps
-        // TRACK/STOP seconds after the confirmation, inside any cooldown window.
-        // Keep only a tiny loop guard — never re-send a reply identical to the
-        // last one we sent into this same chat.
+        // Forward each inbound message to the backend once, and let IT decide
+        // whether to reply. WhatsApp re-posts the same chat notification several
+        // times as it syncs, so without a guard the same message is forwarded
+        // repeatedly — each pass sees the order session at a different step and
+        // fires a second, stray reply. We dedupe by the message's OWN timestamp
+        // per chat: re-posts share a timestamp and are skipped, while a genuinely
+        // new message — the next order step, or TRACK/STOP, even when its text
+        // repeats like "1" — has a new timestamp and always goes through. (No
+        // time cooldown, so a TRACK/STOP tapped right after the confirmation is
+        // never dropped.)
         val key = sbn.key ?: sender!!
+        if (msgTime > 0L && lastMsgTime[key] == msgTime) return
+        if (msgTime > 0L) lastMsgTime[key] = msgTime
         val fSender = sender!!
         val fMessage = message!!
         io.execute {
             val result = Webhook.fetchReply(prefs, fSender, fMessage)
             val reply = result.reply
             if (reply.isNullOrBlank()) return@execute
-            if (reply == lastReplySent[key]) return@execute
-            lastReplySent[key] = reply
             sendReply(action, remoteInput, reply)
         }
     }
