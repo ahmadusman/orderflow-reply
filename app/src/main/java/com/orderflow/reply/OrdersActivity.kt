@@ -185,6 +185,7 @@ class OrdersActivity : AppCompatActivity() {
 
         card.addView(actionRow(o))
         riderRow(o)?.let { card.addView(it) }
+        paymentRow(o)?.let { card.addView(it) }
         card.addView(contactRow(o))
         return card
     }
@@ -229,6 +230,16 @@ class OrdersActivity : AppCompatActivity() {
                 row.addView(actionBtn("Cancel") { promptReason(o, "cancel") })
             }
         }
+        return row
+    }
+
+    // Any unpaid, non-cancelled order gets a "Mark paid" button (cash collected
+    // or a transfer confirmed). Hides once the order is paid.
+    private fun paymentRow(o: OrdersApi.Order): View? {
+        if (o.paymentStatus == "paid") return null
+        if (o.status == "cancelled") return null
+        val row = flowRow()
+        row.addView(actionBtn("Mark paid") { act(o, "mark_paid", null, null) })
         return row
     }
 
