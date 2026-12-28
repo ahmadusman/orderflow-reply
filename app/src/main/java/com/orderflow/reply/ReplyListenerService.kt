@@ -21,6 +21,9 @@ class ReplyListenerService : NotificationListenerService() {
     // chat key -> timestamp of the last inbound message we already forwarded, so
     // WhatsApp's repeated re-posts of the same notification are forwarded once.
     private val lastMsgTime = HashMap<String, Long>()
+    // chat key -> the exact text we last sent into that chat, so our own outgoing
+    // reply is never read back as an incoming message and answered again.
+    private val lastSentText = HashMap<String, String>()
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         try {
@@ -50,6 +53,7 @@ class ReplyListenerService : NotificationListenerService() {
         var message: String? = null
         var isGroup = false
         var msgTime = 0L
+        var fromSelf = false
 
         // WhatsApp uses MessagingStyle; the last message is the newest incoming one.
         try {
@@ -58,12 +62,19 @@ class ReplyListenerService : NotificationListenerService() {
             if (style != null) {
                 if (style.isGroupConversation || !style.conversationTitle.isNullOrBlank()) isGroup = true
                 style.messages.lastOrNull()?.let { m ->
+                    // A message with no Person was sent by the STORE itself (self).
+                    // WhatsApp re-posts the chat notification after we reply, so our
+                    // own outgoing text would otherwise be read back as an incoming
+                    // message and answered — the stray duplicate reply.
+                    if (m.person == null) fromSelf = true
                     message = m.text?.toString()
                     msgTime = m.timestamp
                     m.person?.name?.toString()?.let { if (it.isNotBlank()) sender = it }
                 }
             }
         } catch (_: Throwable) { /* fall back to EXTRA_TEXT below */ }
+
+        if (fromSelf) return // never answer our own outgoing message echoed back
 
         if (message.isNullOrBlank()) message = n.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         if (sender.isNullOrBlank() || message.isNullOrBlank()) return
@@ -93,6 +104,10 @@ class ReplyListenerService : NotificationListenerService() {
         // time cooldown, so a TRACK/STOP tapped right after the confirmation is
         // never dropped.)
         val key = sbn.key ?: sender!!
+        // Echo guard: if this text is exactly what we last sent into this chat,
+        // it is our own reply bouncing back in the notification — ignore it.
+        if (message!!.trim() == (lastSentText[key] ?: "").trim()) return
+        // Re-post guard: the same message (same timestamp) is forwarded once.
         if (msgTime > 0L && lastMsgTime[key] == msgTime) return
         if (msgTime > 0L) lastMsgTime[key] = msgTime
         val fSender = sender!!
@@ -101,6 +116,7 @@ class ReplyListenerService : NotificationListenerService() {
             val result = Webhook.fetchReply(prefs, fSender, fMessage)
             val reply = result.reply
             if (reply.isNullOrBlank()) return@execute
+            lastSentText[key] = reply
             sendReply(action, remoteInput, reply)
         }
     }
